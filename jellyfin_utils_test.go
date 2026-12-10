@@ -211,6 +211,13 @@ func TestGetJellyfinArtworkItemID(t *testing.T) {
 	}
 }
 
+func TestImageURLForLogRedactsCredentials(t *testing.T) {
+	got := imageURLForLog("https://user:password@example.com/image?api_key=secret#fragment")
+	if got != "https://example.com/image" {
+		t.Fatalf("imageURLForLog() = %q, want credentials and query removed", got)
+	}
+}
+
 func TestIsBufferingState(t *testing.T) {
 	if !isBufferingState(true, TicksPerSecond*2, "new-item", "") {
 		t.Fatal("a newly started item below 5 seconds should be buffering")

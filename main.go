@@ -189,7 +189,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 					jellyfinURL := getJellyfinArtwork(artworkBaseURL, cfg.JellyfinToken, artworkID)
 					if isValidImageURL(jellyfinURL) {
 						poster = jellyfinURL
-						logInfo("Search", fmt.Sprintf("Using Jellyfin artwork: %s", poster))
+						logInfo("Search", fmt.Sprintf("Using Jellyfin artwork: %s", imageURLForLog(poster)))
 					}
 				}
 
@@ -377,9 +377,9 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 						jellyfinFallbackURL := getJellyfinArtwork(artworkBaseURL, cfg.JellyfinToken, imageID)
 						if isValidImageURL(jellyfinFallbackURL) {
 							poster = jellyfinFallbackURL
-							logInfo("Search", fmt.Sprintf("Jellyfin artwork fallback successful: %s", poster))
+							logInfo("Search", fmt.Sprintf("Jellyfin artwork fallback successful: %s", imageURLForLog(poster)))
 						} else {
-							logWarn("Search", fmt.Sprintf("Jellyfin artwork fallback URL (%s) is not valid or accessible.", jellyfinFallbackURL))
+							logWarn("Search", fmt.Sprintf("Jellyfin artwork fallback URL (%s) is not valid or accessible.", imageURLForLog(jellyfinFallbackURL)))
 						}
 						jellyfinArtworkCache.Lock()
 						jellyfinArtworkCache.m[imageID] = struct {

@@ -59,6 +59,18 @@ func getJellyfinArtwork(jellyfinURL, token, itemID string) string {
 	return fullUrl
 }
 
+func imageURLForLog(imageURL string) string {
+	parsed, err := url.Parse(imageURL)
+	if err != nil {
+		return "<invalid URL>"
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
 func getMusicArtworkItemID(item JellyfinSession, currentID string) string {
 	track := strings.TrimSpace(item.NowPlayingItem.Name)
 	album := strings.TrimSpace(item.NowPlayingItem.Album)
@@ -88,7 +100,7 @@ func isValidImageURL(imageURL string) bool {
 	start := time.Now()
 	req, err := http.NewRequest("HEAD", imageURL, nil)
 	if err != nil {
-		logWarn("Validation", fmt.Sprintf("Failed to create HEAD request for %s: %v", imageURL, err))
+		logWarn("Validation", fmt.Sprintf("Failed to create HEAD request for %s: %v", imageURLForLog(imageURL), err))
 		return false
 	}
 	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
@@ -111,7 +123,7 @@ func isValidImageURL(imageURL string) bool {
 	getReq.Header.Set("Range", "bytes=0-0")
 	getResp, err := httpClient.Do(getReq)
 	if err != nil {
-		logWarn("Validation", fmt.Sprintf("GET request failed for %s: %v", imageURL, err))
+		logWarn("Validation", fmt.Sprintf("GET request failed for %s: %v", imageURLForLog(imageURL), err))
 		return false
 	}
 	defer getResp.Body.Close()
@@ -120,7 +132,7 @@ func isValidImageURL(imageURL string) bool {
 	}
 
 	duration := time.Since(start).Truncate(time.Millisecond)
-	logWarn("Validation", fmt.Sprintf("URL %s returned status %d with content type %q in %v", imageURL, getResp.StatusCode, getResp.Header.Get("Content-Type"), duration))
+	logWarn("Validation", fmt.Sprintf("URL %s returned status %d with content type %q in %v", imageURLForLog(imageURL), getResp.StatusCode, getResp.Header.Get("Content-Type"), duration))
 	return false
 }
 
