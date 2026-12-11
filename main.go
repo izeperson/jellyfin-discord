@@ -625,7 +625,23 @@ func main() {
 	}
 
 	configPath := flag.String("config", "config.json", "Path to the configuration file")
+	disableUpdate := flag.Bool("no-update", false, "Skip the automatic update check")
+	if handled, err := handleUpdateArguments(os.Args); handled {
+		if err != nil {
+			logError("Update helper failed", err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	flag.Parse()
+
+	if !*disableUpdate {
+		if updated, err := checkAndInstallUpdate(); err != nil {
+			logWarn("Automatic update failed", err.Error())
+		} else if updated {
+			return
+		}
+	}
 
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
