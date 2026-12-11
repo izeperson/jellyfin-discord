@@ -195,7 +195,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 					} else {
 						artworkID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
 					}
-					jellyfinURL := getJellyfinArtwork(artworkBaseURL, cfg.JellyfinToken, artworkID)
+					jellyfinURL := getJellyfinArtwork(artworkBaseURL, artworkID)
 					if isValidImageURL(jellyfinURL) {
 						poster = jellyfinURL
 						logInfo("Search", fmt.Sprintf("Using Jellyfin artwork: %s", imageURLForLog(poster)))
@@ -383,7 +383,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 						if cfg.PublicJellyfinURL != "" {
 							artworkBaseURL = cfg.PublicJellyfinURL
 						}
-						jellyfinFallbackURL := getJellyfinArtwork(artworkBaseURL, cfg.JellyfinToken, imageID)
+						jellyfinFallbackURL := getJellyfinArtwork(artworkBaseURL, imageID)
 						if isValidImageURL(jellyfinFallbackURL) {
 							poster = jellyfinFallbackURL
 							logInfo("Search", fmt.Sprintf("Jellyfin artwork fallback successful: %s", imageURLForLog(poster)))
