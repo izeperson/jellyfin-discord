@@ -236,6 +236,33 @@ func TestIsBufferingState(t *testing.T) {
 	}
 }
 
+func TestShouldHidePausedActivity(t *testing.T) {
+	if !shouldHidePausedActivity(true, false) {
+		t.Fatal("paused activity should be hidden when show_paused is false")
+	}
+	if shouldHidePausedActivity(true, true) {
+		t.Fatal("paused activity should remain visible when show_paused is true")
+	}
+	if shouldHidePausedActivity(false, false) {
+		t.Fatal("playing activity should not be hidden by the pause rule")
+	}
+}
+
+func TestShouldDeferMissingSessionSnapshot(t *testing.T) {
+	if !shouldDeferMissingSessionSnapshot(false, "", 1) {
+		t.Fatal("first empty snapshot should be deferred before playback has appeared")
+	}
+	if shouldDeferMissingSessionSnapshot(false, "song-id", 1) {
+		t.Fatal("missing snapshot should not be deferred while a previous activity is visible")
+	}
+	if shouldDeferMissingSessionSnapshot(false, "", 2) {
+		t.Fatal("second empty snapshot should not be deferred")
+	}
+	if shouldDeferMissingSessionSnapshot(true, "", 1) {
+		t.Fatal("snapshot with playback should not be deferred")
+	}
+}
+
 func TestHasTargetPlaybackSession(t *testing.T) {
 	cfg := Config{TargetUser: "admin"}
 	if hasTargetPlaybackSession(nil, cfg) {
@@ -256,7 +283,7 @@ func TestHasTargetPlaybackSession(t *testing.T) {
 	}
 }
 
-func TestSelectTargetSessionPrefersActivePlayback(t *testing.T) {
+func TestSelectTargetSessionKeepsPreviouslyTrackedPausedItem(t *testing.T) {
 	cfg := Config{TargetUser: "admin"}
 
 	var music JellyfinSession
@@ -278,7 +305,30 @@ func TestSelectTargetSessionPrefersActivePlayback(t *testing.T) {
 	if got == nil {
 		t.Fatal("selectTargetSession() returned nil")
 	}
-	if got.NowPlayingItem.Id != "music-id" {
-		t.Fatalf("selected item = %q, want music-id", got.NowPlayingItem.Id)
+	if got.NowPlayingItem.Id != "episode-id" {
+		t.Fatalf("selected item = %q, want episode-id", got.NowPlayingItem.Id)
+	}
+}
+
+func TestSelectTargetSessionPrefersActiveWhenNoPreviousItemIsPaused(t *testing.T) {
+	cfg := Config{TargetUser: "admin"}
+
+	var active JellyfinSession
+	active.UserName = "admin"
+	active.NowPlayingItem.Id = "active-id"
+	active.NowPlayingItem.Type = "Audio"
+
+	var paused JellyfinSession
+	paused.UserName = "admin"
+	paused.NowPlayingItem.Id = "paused-id"
+	paused.NowPlayingItem.Type = "Episode"
+	paused.PlayState.IsPaused = true
+
+	got := selectTargetSession([]JellyfinSession{paused, active}, cfg, "previous-id")
+	if got == nil {
+		t.Fatal("selectTargetSession() returned nil")
+	}
+	if got.NowPlayingItem.Id != "active-id" {
+		t.Fatalf("selected item = %q, want active-id", got.NowPlayingItem.Id)
 	}
 }

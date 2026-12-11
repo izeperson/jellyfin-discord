@@ -240,6 +240,14 @@ func isBufferingState(isPaused bool, posTicks float64, currentID string, lastIte
 	return currentID != "" && lastItemID == ""
 }
 
+func shouldHidePausedActivity(isPaused, showPaused bool) bool {
+	return isPaused && !showPaused
+}
+
+func shouldDeferMissingSessionSnapshot(hasPlayback bool, lastItemID string, missingSnapshots int) bool {
+	return !hasPlayback && lastItemID == "" && missingSnapshots < 2
+}
+
 func hasTargetPlaybackSession(sessions []JellyfinSession, cfg Config) bool {
 	for _, session := range sessions {
 		if session.UserName == cfg.TargetUser && session.NowPlayingItem.Id != "" {
@@ -254,6 +262,7 @@ func hasTargetPlaybackSession(sessions []JellyfinSession, cfg Config) bool {
 
 func selectTargetSession(sessions []JellyfinSession, cfg Config, lastItemID string) *JellyfinSession {
 	var firstPaused *JellyfinSession
+	var firstActive *JellyfinSession
 	var previousPaused *JellyfinSession
 
 	for i := range sessions {
@@ -264,19 +273,23 @@ func selectTargetSession(sessions []JellyfinSession, cfg Config, lastItemID stri
 		if isMusicItem(*item) && cfg.DisableMusic {
 			continue
 		}
-		if !item.PlayState.IsPaused {
-			return item
-		}
-		if firstPaused == nil {
-			firstPaused = item
-		}
-		if lastItemID != "" && item.NowPlayingItem.Id == lastItemID {
-			previousPaused = item
+		if item.PlayState.IsPaused {
+			if firstPaused == nil {
+				firstPaused = item
+			}
+			if lastItemID != "" && item.NowPlayingItem.Id == lastItemID {
+				previousPaused = item
+			}
+		} else if firstActive == nil {
+			firstActive = item
 		}
 	}
 
 	if previousPaused != nil {
 		return previousPaused
+	}
+	if firstActive != nil {
+		return firstActive
 	}
 	return firstPaused
 }

@@ -132,6 +132,15 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 	}
 
 	isBuffering := isBufferingState(isPaused, posTicks, currentID, *lastItemID)
+	if currentID != "" && (currentID != *lastItemID || isPaused != *lastPlayState) {
+		var sessionStates []string
+		for _, session := range sessions {
+			if session.UserName == cfg.TargetUser && session.NowPlayingItem.Id != "" {
+				sessionStates = append(sessionStates, fmt.Sprintf("%s:%t", session.NowPlayingItem.Id, session.PlayState.IsPaused))
+			}
+		}
+		logInfo("Jellyfin playback state", fmt.Sprintf("Selected=%s IsPaused=%t show_paused=%t candidates=%v", currentID, isPaused, cfg.ShowPaused, sessionStates))
+	}
 	now := time.Now()
 	elapsedTicks := float64(now.Sub(*lastUpdateTime).Seconds()) * TicksPerSecond
 	expectedPosTicks := *lastPosTicks
@@ -148,7 +157,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 	}
 
 	if currentID != "" {
-		if isPaused && !cfg.ShowPaused && !isBuffering {
+		if shouldHidePausedActivity(isPaused, cfg.ShowPaused) {
 			if *lastPlayState != isPaused || *lastBuffering != isBuffering {
 				if err := drpc.ClearActivity(); err == nil {
 					*lastItemID = currentID
@@ -686,13 +695,14 @@ func main() {
 			lastPosTicks = 0
 		}
 
-		if !hasTargetPlaybackSession(sessions, cfg) {
+		hasPlayback := hasTargetPlaybackSession(sessions, cfg)
+		if !hasPlayback {
 			missingSessionSnapshots++
-			if missingSessionSnapshots < 2 {
-				return
-			}
 		} else {
 			missingSessionSnapshots = 0
+		}
+		if shouldDeferMissingSessionSnapshot(hasPlayback, lastItemID, missingSessionSnapshots) {
+			return
 		}
 
 		if updateActivity(drpc, cfg, sessions, &lastItemID, &lastPlayState, &lastPosTicks, &lastUpdateTime, &lastPoster, &lastRatings, &lastTMDBID, &lastAniListURL, &lastBuffering) {
