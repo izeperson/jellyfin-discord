@@ -30,6 +30,7 @@ make build-windows</code></pre>
 
 <h3>Features</h3>
 <ul>
+  <li><b>Automatic updates</b>: On startup, Linux amd64 and Windows amd64 builds check the latest GitHub release, verify its published SHA-256 digest when available, and restart on the updated version. Use <code>-no-update</code> to skip the check.</li>
   <li><b>Config validation</b>: On startup, required fields (jellyfin_url, jellyfin_token, discord_app_id, target_user) are validated. If any are missing, an error is logged and the program exits.</li>
   <li><b>Playback updates</b>: Jellyfin WebSocket session updates trigger activity refreshes; a REST session request runs at startup and once per minute as a reconciliation fallback.</li>
   <li><b>Auto-reconnect</b>: If Jellyfin becomes unreachable, the WebSocket reconnects automatically and REST reconciliation continues. Configuration reload also reconnects to Discord if the App ID changes.</li>
