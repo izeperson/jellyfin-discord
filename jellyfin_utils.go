@@ -47,8 +47,8 @@ func isItemAnime(item JellyfinSession, cfg Config) bool {
 	return false
 }
 
-func getJellyfinArtwork(jellyfinURL, token, itemID string) string {
-	fullUrl := fmt.Sprintf("%s/Items/%s/Images/Primary?api_key=%s", jellyfinURL, itemID, token)
+func getJellyfinArtwork(jellyfinURL, itemID string) string {
+	fullUrl := fmt.Sprintf("%s/Items/%s/Images/Primary", strings.TrimRight(jellyfinURL, "/"), url.PathEscape(itemID))
 	if strings.Contains(jellyfinURL, "10.") || strings.Contains(jellyfinURL, "192.168.") || strings.Contains(jellyfinURL, "127.0.0.1") || strings.Contains(jellyfinURL, "localhost") {
 		logWarn("Jellyfin Artwork", "Jellyfin is on a local IP. Images might not show in Discord without a public URL.")
 		proxiedUrl := fmt.Sprintf("https://images.weserv.nl/?url=%s&w=512&h=512&fit=cover&a=c", url.QueryEscape(fullUrl))

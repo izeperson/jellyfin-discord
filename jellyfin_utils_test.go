@@ -218,6 +218,28 @@ func TestImageURLForLogRedactsCredentials(t *testing.T) {
 	}
 }
 
+func TestGetJellyfinArtworkDoesNotIncludeCredentials(t *testing.T) {
+	tests := []struct {
+		name       string
+		serverURL  string
+		wantPrefix string
+	}{
+		{name: "public server", serverURL: "https://jellyfin.example.com/", wantPrefix: "https://jellyfin.example.com/Items/item-id/Images/Primary"},
+		{name: "local server proxy", serverURL: "http://192.168.1.20:8096", wantPrefix: "https://images.weserv.nl/?url="},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := getJellyfinArtwork(test.serverURL, "item-id")
+			if !strings.HasPrefix(got, test.wantPrefix) {
+				t.Fatalf("getJellyfinArtwork() = %q, want prefix %q", got, test.wantPrefix)
+			}
+			if strings.Contains(got, "api_key") || strings.Contains(got, "secret-token") {
+				t.Fatalf("getJellyfinArtwork() leaked credentials: %q", got)
+			}
+		})
+	}
+}
+
 func TestIsBufferingState(t *testing.T) {
 	if !isBufferingState(true, TicksPerSecond*2, "new-item", "") {
 		t.Fatal("a newly started item below 5 seconds should be buffering")
