@@ -58,8 +58,14 @@ func checkAndInstallUpdate() (bool, error) {
 
 	client := &http.Client{Timeout: updateTimeout}
 	asset, available, err := findUpdate(ctx, client, updateAPIBase, revision, buildTime, runtime.GOOS, runtime.GOARCH)
-	if err != nil || !available {
+	if err != nil {
 		return false, err
+	}
+	if !available {
+		if asset.Name != "" {
+			logInfo("Latest release version", asset.Name)
+		}
+		return false, nil
 	}
 
 	executablePath, err := os.Executable()
@@ -93,7 +99,7 @@ func checkAndInstallUpdate() (bool, error) {
 	if err := downloadUpdate(ctx, client, asset, updatePath, runtime.GOOS); err != nil {
 		return false, err
 	}
-	logInfo("Update available", "Installing release "+asset.Name)
+	logInfo("Update available", "Updating to release "+asset.Name)
 	if err := installDownloadedUpdate(executablePath, updatePath, os.Args); err != nil {
 		return false, fmt.Errorf("installing update: %w", err)
 	}
@@ -141,10 +147,10 @@ func findUpdate(ctx context.Context, client *http.Client, apiBase, currentRevisi
 		releaseRevision = commit.SHA
 	}
 	if releaseRevision != "" && strings.HasPrefix(currentRevision, releaseRevision) {
-		return updateAsset{}, false, nil
+		return updateAsset{Name: release.TagName}, false, nil
 	}
 	if !buildTime.IsZero() && !release.PublishedAt.IsZero() && !buildTime.Before(release.PublishedAt) {
-		return updateAsset{}, false, nil
+		return updateAsset{Name: release.TagName}, false, nil
 	}
 
 	assetName := "jellyfin-discord-" + goos + "-" + goarch
