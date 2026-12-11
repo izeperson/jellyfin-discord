@@ -135,11 +135,11 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 	if currentID != "" && (currentID != *lastItemID || isPaused != *lastPlayState) {
 		var sessionStates []string
 		for _, session := range sessions {
-			if session.UserName == cfg.TargetUser && session.NowPlayingItem.Id != "" {
-				sessionStates = append(sessionStates, fmt.Sprintf("%s:%t", session.NowPlayingItem.Id, session.PlayState.IsPaused))
+			if session.NowPlayingItem.Id != "" {
+				sessionStates = append(sessionStates, fmt.Sprintf("user=%q type=%s item=%q id=%s paused=%t", session.UserName, session.NowPlayingItem.Type, session.NowPlayingItem.Name, session.NowPlayingItem.Id, session.PlayState.IsPaused))
 			}
 		}
-		logInfo("Jellyfin playback state", fmt.Sprintf("Selected=%s IsPaused=%t show_paused=%t candidates=%v", currentID, isPaused, cfg.ShowPaused, sessionStates))
+		logInfo("Jellyfin playback state", fmt.Sprintf("target_user=%q selected=%s paused=%t show_paused=%t sessions=%v", cfg.TargetUser, currentID, isPaused, cfg.ShowPaused, sessionStates))
 	}
 	now := time.Now()
 	elapsedTicks := float64(now.Sub(*lastUpdateTime).Seconds()) * TicksPerSecond
@@ -476,7 +476,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 				}
 				activity.Assets.SmallImage = "https://images.weserv.nl/?url=" + url.QueryEscape(PauseIconURL) + "&w=64&h=64&inv"
 				activity.Assets.SmallText = statePrefix
-				logInfo("Activity", "Submitting "+statePrefix+": "+lineOne)
+				logInfo("Activity", "Sending "+statePrefix+": "+lineOne)
 			} else {
 				activity.Details = lineOne
 				if isAudio {
@@ -500,10 +500,11 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 						End:   endUnix,
 					}
 				}
-				logInfo("Activity", fmt.Sprintf("Submitting: %s - %s", lineOne, lineTwo))
+				logInfo("Activity", fmt.Sprintf("Sending: %s - %s", lineOne, lineTwo))
 			}
 
 			if err := drpc.SetActivity(&activity); err == nil {
+				logInfo("Discord RPC", "Activity accepted")
 				*lastItemID, *lastPlayState, *lastPosTicks, *lastUpdateTime, *lastBuffering = currentID, isPaused, posTicks, now, isBuffering
 			} else {
 				logWarn("Failed to update Discord activity:", err.Error())

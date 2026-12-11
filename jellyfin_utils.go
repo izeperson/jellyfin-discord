@@ -263,6 +263,8 @@ func hasTargetPlaybackSession(sessions []JellyfinSession, cfg Config) bool {
 func selectTargetSession(sessions []JellyfinSession, cfg Config, lastItemID string) *JellyfinSession {
 	var firstPaused *JellyfinSession
 	var firstActive *JellyfinSession
+	var firstActiveMusic *JellyfinSession
+	var previousActive *JellyfinSession
 	var previousPaused *JellyfinSession
 
 	for i := range sessions {
@@ -280,16 +282,33 @@ func selectTargetSession(sessions []JellyfinSession, cfg Config, lastItemID stri
 			if lastItemID != "" && item.NowPlayingItem.Id == lastItemID {
 				previousPaused = item
 			}
-		} else if firstActive == nil {
-			firstActive = item
+		} else {
+			if item.NowPlayingItem.Id == lastItemID {
+				previousActive = item
+			}
+			if firstActive == nil {
+				firstActive = item
+			}
+			if firstActiveMusic == nil && isMusicItem(*item) {
+				firstActiveMusic = item
+			}
 		}
 	}
 
-	if previousPaused != nil {
-		return previousPaused
+	if previousActive != nil && isMusicItem(*previousActive) {
+		return previousActive
+	}
+	if firstActiveMusic != nil {
+		return firstActiveMusic
+	}
+	if previousActive != nil {
+		return previousActive
 	}
 	if firstActive != nil {
 		return firstActive
+	}
+	if previousPaused != nil {
+		return previousPaused
 	}
 	return firstPaused
 }

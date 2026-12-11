@@ -283,7 +283,7 @@ func TestHasTargetPlaybackSession(t *testing.T) {
 	}
 }
 
-func TestSelectTargetSessionKeepsPreviouslyTrackedPausedItem(t *testing.T) {
+func TestSelectTargetSessionPrefersActiveWhenPreviousItemIsPaused(t *testing.T) {
 	cfg := Config{TargetUser: "admin"}
 
 	var music JellyfinSession
@@ -302,6 +302,50 @@ func TestSelectTargetSessionKeepsPreviouslyTrackedPausedItem(t *testing.T) {
 	episode.PlayState.IsPaused = true
 
 	got := selectTargetSession([]JellyfinSession{episode, music}, cfg, "episode-id")
+	if got == nil {
+		t.Fatal("selectTargetSession() returned nil")
+	}
+	if got.NowPlayingItem.Id != "music-id" {
+		t.Fatalf("selected item = %q, want music-id", got.NowPlayingItem.Id)
+	}
+}
+
+func TestSelectTargetSessionPrefersMusicOverPreviouslyTrackedEpisode(t *testing.T) {
+	cfg := Config{TargetUser: "admin"}
+
+	var music JellyfinSession
+	music.UserName = "admin"
+	music.NowPlayingItem.Id = "music-id"
+	music.NowPlayingItem.Type = "Audio"
+
+	var episode JellyfinSession
+	episode.UserName = "admin"
+	episode.NowPlayingItem.Id = "episode-id"
+	episode.NowPlayingItem.Type = "Episode"
+
+	got := selectTargetSession([]JellyfinSession{episode, music}, cfg, "episode-id")
+	if got == nil {
+		t.Fatal("selectTargetSession() returned nil")
+	}
+	if got.NowPlayingItem.Id != "music-id" {
+		t.Fatalf("selected item = %q, want music-id", got.NowPlayingItem.Id)
+	}
+}
+
+func TestSelectTargetSessionKeepsPreviouslyTrackedActiveEpisodeWithoutMusic(t *testing.T) {
+	cfg := Config{TargetUser: "admin"}
+
+	var firstEpisode JellyfinSession
+	firstEpisode.UserName = "admin"
+	firstEpisode.NowPlayingItem.Id = "episode-id"
+	firstEpisode.NowPlayingItem.Type = "Episode"
+
+	var secondEpisode JellyfinSession
+	secondEpisode.UserName = "admin"
+	secondEpisode.NowPlayingItem.Id = "other-episode-id"
+	secondEpisode.NowPlayingItem.Type = "Episode"
+
+	got := selectTargetSession([]JellyfinSession{secondEpisode, firstEpisode}, cfg, "episode-id")
 	if got == nil {
 		t.Fatal("selectTargetSession() returned nil")
 	}

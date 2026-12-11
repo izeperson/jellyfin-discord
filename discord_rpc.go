@@ -9,14 +9,27 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 type DiscordRPC struct {
-	conn   net.Conn
-	appID  string
-	closed atomic.Bool
+	conn      net.Conn
+	appID     string
+	closed    atomic.Bool
+	pendingMu sync.Mutex
+	pending   map[string]chan rpcResponse
+}
+
+type rpcResponse struct {
+	Command string `json:"cmd"`
+	Nonce   string `json:"nonce"`
+	Event   string `json:"evt"`
+	Data    struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"data"`
 }
 
 type Activity struct {
@@ -110,7 +123,10 @@ func waitForDiscordReady(conn net.Conn) error {
 }
 
 func (d *DiscordRPC) readEvents() {
-	defer d.closed.Store(true)
+	defer func() {
+		d.closed.Store(true)
+		d.failPending(fmt.Errorf("Discord RPC connection closed"))
+	}()
 	for {
 		var header [8]byte
 		if _, err := io.ReadFull(d.conn, header[:]); err != nil {
@@ -130,16 +146,12 @@ func (d *DiscordRPC) readEvents() {
 			continue
 		}
 
-		var event struct {
-			Command string `json:"cmd"`
-			Event   string `json:"evt"`
-			Data    struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"data"`
-		}
+		var event rpcResponse
 		if err := json.Unmarshal(data, &event); err != nil {
 			logWarn("Discord RPC", fmt.Sprintf("Could not decode RPC event: %v", err))
+			continue
+		}
+		if event.Nonce != "" && d.deliverResponse(event) {
 			continue
 		}
 		if event.Event == "ERROR" {
@@ -148,7 +160,37 @@ func (d *DiscordRPC) readEvents() {
 	}
 }
 
+func (d *DiscordRPC) deliverResponse(response rpcResponse) bool {
+	d.pendingMu.Lock()
+	responseCh, ok := d.pending[response.Nonce]
+	if ok {
+		delete(d.pending, response.Nonce)
+	}
+	d.pendingMu.Unlock()
+	if !ok {
+		return false
+	}
+	responseCh <- response
+	return true
+}
+
+func (d *DiscordRPC) failPending(err error) {
+	d.pendingMu.Lock()
+	pending := d.pending
+	d.pending = make(map[string]chan rpcResponse)
+	d.pendingMu.Unlock()
+	for _, responseCh := range pending {
+		responseCh <- rpcResponse{Event: "ERROR", Data: struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}{Message: err.Error()}}
+	}
+}
+
 func (d *DiscordRPC) Connect() error {
+	d.pendingMu.Lock()
+	d.pending = make(map[string]chan rpcResponse)
+	d.pendingMu.Unlock()
 	dirs := getIPCPaths()
 	var conn net.Conn
 	var err error
@@ -185,15 +227,46 @@ func (d *DiscordRPC) Connect() error {
 }
 
 func (d *DiscordRPC) SetActivity(a *Activity) error {
+	nonce := fmt.Sprintf("%d", time.Now().UnixNano())
+	responseCh := make(chan rpcResponse, 1)
+	d.pendingMu.Lock()
+	if d.pending == nil {
+		d.pending = make(map[string]chan rpcResponse)
+	}
+	d.pending[nonce] = responseCh
+	d.pendingMu.Unlock()
+
 	payload := map[string]interface{}{
 		"cmd": "SET_ACTIVITY",
 		"args": map[string]interface{}{
 			"pid":      os.Getpid(),
 			"activity": a,
 		},
-		"nonce": fmt.Sprintf("%d", time.Now().UnixNano()),
+		"nonce": nonce,
 	}
-	return d.send(1, payload)
+	if err := d.send(1, payload); err != nil {
+		d.removePending(nonce)
+		return err
+	}
+	select {
+	case response := <-responseCh:
+		if response.Event == "ERROR" {
+			return fmt.Errorf("Discord rejected SET_ACTIVITY (%d): %s", response.Data.Code, response.Data.Message)
+		}
+		if response.Command != "SET_ACTIVITY" {
+			return fmt.Errorf("unexpected Discord RPC response %q for SET_ACTIVITY", response.Command)
+		}
+		return nil
+	case <-time.After(5 * time.Second):
+		d.removePending(nonce)
+		return fmt.Errorf("timed out waiting for Discord SET_ACTIVITY response")
+	}
+}
+
+func (d *DiscordRPC) removePending(nonce string) {
+	d.pendingMu.Lock()
+	delete(d.pending, nonce)
+	d.pendingMu.Unlock()
 }
 
 func (d *DiscordRPC) ClearActivity() error {
