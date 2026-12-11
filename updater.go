@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	updateAPIBase = "https://api.github.com/repos/izeperson/jellyfin-discord"
-	updateTimeout = 2 * time.Minute
+	updateAPIBase           = "https://api.github.com/repos/izeperson/jellyfin-discord"
+	updateTimeout           = 2 * time.Minute
+	updateCompleteArgPrefix = "--update-complete="
 )
 
 type githubRelease struct {
@@ -100,13 +101,31 @@ func checkAndInstallUpdate() (bool, error) {
 		return false, err
 	}
 	logInfo("Update available", "Updating to release "+asset.Name)
-	if err := installDownloadedUpdate(executablePath, updatePath, os.Args); err != nil {
+	restartArgs := append(append([]string(nil), os.Args...), updateCompleteArgPrefix+asset.Name)
+	if err := installDownloadedUpdate(executablePath, updatePath, restartArgs); err != nil {
 		return false, fmt.Errorf("installing update: %w", err)
 	}
 	if runtime.GOOS == "windows" {
 		removeUpdateFile = false
 	}
 	return true, nil
+}
+
+func takeUpdateCompletionArgument(args []string) ([]string, string) {
+	if len(args) == 0 {
+		return args, ""
+	}
+	filtered := make([]string, 0, len(args))
+	filtered = append(filtered, args[0])
+	var release string
+	for _, arg := range args[1:] {
+		if strings.HasPrefix(arg, updateCompleteArgPrefix) {
+			release = strings.TrimPrefix(arg, updateCompleteArgPrefix)
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	return filtered, release
 }
 
 func currentBuildRevision() (string, time.Time) {

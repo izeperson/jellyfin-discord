@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -53,6 +54,18 @@ func TestFindUpdate(t *testing.T) {
 	}
 	if asset.Name != "ci-0123456789" || asset.URL != "https://example.test/update" {
 		t.Fatalf("findUpdate() asset = %+v", asset)
+	}
+}
+
+func TestTakeUpdateCompletionArgument(t *testing.T) {
+	args := []string{"./jellyfin-discord", "-config", "config.json", "--update-complete=ci-0123456789", "-no-update"}
+	filtered, release := takeUpdateCompletionArgument(args)
+	if release != "ci-0123456789" {
+		t.Fatalf("release = %q, want ci-0123456789", release)
+	}
+	want := []string{"./jellyfin-discord", "-config", "config.json", "-no-update"}
+	if !reflect.DeepEqual(filtered, want) {
+		t.Fatalf("filtered args = %#v, want %#v", filtered, want)
 	}
 }
 

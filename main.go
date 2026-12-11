@@ -633,6 +633,10 @@ func main() {
 		}
 		return
 	}
+	if args, release := takeUpdateCompletionArgument(os.Args); release != "" {
+		os.Args = args
+		logInfo("Update", "Done updating to release "+release)
+	}
 	flag.Parse()
 
 	if !*disableUpdate {
