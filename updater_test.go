@@ -40,6 +40,9 @@ func TestFindUpdate(t *testing.T) {
 	if available {
 		t.Fatal("findUpdate() reported an update for the current revision")
 	}
+	if asset.Name != "ci-0123456789" {
+		t.Fatalf("findUpdate() returned release tag %q, want ci-0123456789", asset.Name)
+	}
 
 	asset, available, err = findUpdate(context.Background(), client, server.URL, "fedcba9876543210", time.Time{}, "linux", "amd64")
 	if err != nil {
