@@ -1,15 +1,32 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+const (
+	aisenseUploadURL    = "https://aisenseapi.com/services/v1/storage"
+	uguuUploadURL       = "https://uguu.se/upload"
+	litterboxUploadURL  = "https://litterbox.catbox.moe/resources/internals/api.php"
+	aisenseCacheTTL     = 20 * time.Hour
+	uguuArtworkCacheTTL = 2 * time.Hour
+	litterboxCacheTTL   = 48 * time.Hour
+	litterboxExpiry     = "72h"
+	maxArtworkSize      = 10 << 20
+)
+
+var artworkUploadClient = &http.Client{Timeout: 20 * time.Second}
 
 func getJellyfinItem(ctx context.Context, jellyfinURL, token, userID, itemID string) (JellyfinItem, error) {
 	var item JellyfinItem
@@ -51,12 +68,353 @@ func getJellyfinArtwork(jellyfinURL, itemID string) string {
 	fullUrl := fmt.Sprintf("%s/Items/%s/Images/Primary", strings.TrimRight(jellyfinURL, "/"), url.PathEscape(itemID))
 	if strings.Contains(jellyfinURL, "10.") || strings.Contains(jellyfinURL, "192.168.") || strings.Contains(jellyfinURL, "127.0.0.1") || strings.Contains(jellyfinURL, "localhost") {
 		logWarn("Jellyfin Artwork", "Jellyfin is on a local IP. Images might not show in Discord without a public URL.")
-		proxiedUrl := fmt.Sprintf("https://images.weserv.nl/?url=%s&w=512&h=512&fit=cover&a=c", url.QueryEscape(fullUrl))
+		proxiedURL := proxiedJellyfinArtwork(fullUrl)
 		logInfo("Jellyfin Artwork", fmt.Sprintf("Returning proxied Jellyfin artwork URL for item %s", itemID))
-		return proxiedUrl
+		return proxiedURL
 	}
 	logInfo("Jellyfin Artwork", fmt.Sprintf("Returning direct Jellyfin artwork URL for item %s", itemID))
 	return fullUrl
+}
+
+func getJellyfinArtworkForDiscord(cfg Config, itemID string) string {
+	jellyfinArtworkCache.RLock()
+	if cached, ok := jellyfinArtworkCache.m[itemID]; ok && cached.Value != "" && time.Since(cached.Timestamp) < artworkURLCacheTTL(cached.Value) {
+		jellyfinArtworkCache.RUnlock()
+		return cached.Value
+	}
+	jellyfinArtworkCache.RUnlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), artworkUploadClient.Timeout)
+	defer cancel()
+	imageURL := fmt.Sprintf("%s/Items/%s/Images/Primary", strings.TrimRight(cfg.JellyfinURL, "/"), url.PathEscape(itemID))
+	imageData, contentType, err := fetchJellyfinArtwork(ctx, cfg, imageURL)
+	if err != nil {
+		logWarn("Jellyfin Artwork", fmt.Sprintf("Could not fetch artwork for item %s: %v", itemID, err))
+		return ""
+	}
+
+	publicURL, err := uploadArtworkToAISense(ctx, imageData, contentType)
+	if err != nil {
+		logWarn("Jellyfin Artwork", fmt.Sprintf("AISENSE upload failed for item %s: %v; trying Litterbox.", itemID, err))
+		publicURL, err = uploadArtworkToLitterbox(ctx, imageData, contentType)
+		if err != nil {
+			logWarn("Jellyfin Artwork", fmt.Sprintf("Litterbox upload failed for item %s: %v; trying Uguu.", itemID, err))
+			publicURL, err = uploadArtworkToUguu(ctx, imageData, contentType)
+			if err != nil {
+				logWarn("Jellyfin Artwork", fmt.Sprintf("Could not upload artwork for item %s to Uguu: %v", itemID, err))
+				return ""
+			}
+		}
+	}
+	if !isDisplayableHostedImage(ctx, publicURL) {
+		logWarn("Jellyfin Artwork", fmt.Sprintf("Uploaded artwork URL is not a displayable image: %s", imageURLForLog(publicURL)))
+		return ""
+	}
+
+	jellyfinArtworkCache.Lock()
+	jellyfinArtworkCache.m[itemID] = struct {
+		Value     string
+		Timestamp time.Time
+	}{Value: publicURL, Timestamp: time.Now()}
+	jellyfinArtworkCache.Unlock()
+	uploadHost, _ := url.Parse(publicURL)
+	logInfo("Jellyfin Artwork", fmt.Sprintf("Uploaded artwork for item %s to %s", itemID, uploadHost.Hostname()))
+	return publicURL
+}
+
+func jellyfinArtworkNeedsRefresh(itemID, imageURL string) bool {
+	if !isTemporaryArtworkURL(imageURL) {
+		return false
+	}
+	jellyfinArtworkCache.RLock()
+	cached, ok := jellyfinArtworkCache.m[itemID]
+	jellyfinArtworkCache.RUnlock()
+	return !ok || time.Since(cached.Timestamp) >= artworkURLCacheTTL(cached.Value)
+}
+
+func artworkURLCacheTTL(rawURL string) time.Duration {
+	if isAISenseURL(rawURL) {
+		return aisenseCacheTTL
+	}
+	if isUguuURL(rawURL) {
+		return uguuArtworkCacheTTL
+	}
+	return litterboxCacheTTL
+}
+
+func uploadArtworkToAISense(ctx context.Context, imageData []byte, contentType string) (string, error) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	filePart, err := writer.CreateFormFile("file", "jellyfin-artwork"+extensionForImage(contentType))
+	if err != nil {
+		return "", err
+	}
+	if _, err := filePart.Write(imageData); err != nil {
+		return "", err
+	}
+	if err := writer.Close(); err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, aisenseUploadURL, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	resp, err := artworkUploadClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("AISENSE returned %s: %s", resp.Status, strings.TrimSpace(string(message)))
+	}
+	var result struct {
+		StorageURL string `json:"storage_url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
+		return "", fmt.Errorf("could not decode AISENSE response: %w", err)
+	}
+	if !isAISenseURL(result.StorageURL) {
+		return "", fmt.Errorf("AISENSE response did not contain a valid storage URL")
+	}
+	return result.StorageURL, nil
+}
+
+func extensionForImage(contentType string) string {
+	switch contentType {
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".jpg"
+	}
+}
+
+func fetchJellyfinArtwork(ctx context.Context, cfg Config, imageURL string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", jellyfinAuthorization(cfg))
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	resp, err := artworkUploadClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("Jellyfin returned %s", resp.Status)
+	}
+	contentType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(contentType, "image/") {
+		return nil, "", fmt.Errorf("Jellyfin returned non-image content type %q", resp.Header.Get("Content-Type"))
+	}
+	imageData, err := io.ReadAll(io.LimitReader(resp.Body, maxArtworkSize+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(imageData) == 0 || len(imageData) > maxArtworkSize {
+		return nil, "", fmt.Errorf("image size is outside the supported range")
+	}
+	return imageData, contentType, nil
+}
+
+func uploadArtworkToUguu(ctx context.Context, imageData []byte, contentType string) (string, error) {
+	extension := ".jpg"
+	switch contentType {
+	case "image/png":
+		extension = ".png"
+	case "image/webp":
+		extension = ".webp"
+	case "image/gif":
+		extension = ".gif"
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	filePart, err := writer.CreateFormFile("files[]", "jellyfin-artwork"+extension)
+	if err != nil {
+		return "", err
+	}
+	if _, err := filePart.Write(imageData); err != nil {
+		return "", err
+	}
+	if err := writer.Close(); err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uguuUploadURL, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	resp, err := artworkUploadClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Uguu returned %s", resp.Status)
+	}
+
+	var result struct {
+		Files []struct {
+			URL string `json:"url"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
+		return "", fmt.Errorf("could not decode Uguu response: %w", err)
+	}
+	if len(result.Files) == 0 || !isUguuURL(result.Files[0].URL) {
+		return "", fmt.Errorf("Uguu response did not contain a valid file URL")
+	}
+	return result.Files[0].URL, nil
+}
+
+func uploadArtworkToLitterbox(ctx context.Context, imageData []byte, contentType string) (string, error) {
+	extension := ".jpg"
+	switch contentType {
+	case "image/png":
+		extension = ".png"
+	case "image/webp":
+		extension = ".webp"
+	case "image/gif":
+		extension = ".gif"
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("reqtype", "fileupload"); err != nil {
+		return "", err
+	}
+	if err := writer.WriteField("time", litterboxExpiry); err != nil {
+		return "", err
+	}
+	filePart, err := writer.CreateFormFile("fileToUpload", "jellyfin-artwork"+extension)
+	if err != nil {
+		return "", err
+	}
+	if _, err := filePart.Write(imageData); err != nil {
+		return "", err
+	}
+	if err := writer.Close(); err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, litterboxUploadURL, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	resp, err := artworkUploadClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Litterbox returned %s", resp.Status)
+	}
+	link, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	publicURL := strings.TrimSpace(string(link))
+	if !isTemporaryArtworkURL(publicURL) {
+		return "", fmt.Errorf("Litterbox response did not contain a valid file URL")
+	}
+	return publicURL, nil
+}
+
+func isUguuURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == "uguu.se" || strings.HasSuffix(host, ".uguu.se")
+}
+
+func isAISenseURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == "aisenseapi.com" || strings.HasSuffix(host, ".aisenseapi.com")
+}
+
+func isTemporaryArtworkURL(rawURL string) bool {
+	if isUguuURL(rawURL) || isAISenseURL(rawURL) {
+		return true
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == "litter.catbox.moe" || host == "litterbox.catbox.moe"
+}
+
+func isDisplayableHostedImage(ctx context.Context, imageURL string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	req.Header.Set("Range", "bytes=0-0")
+	resp, err := artworkUploadClient.Do(req)
+	if err != nil {
+		logWarn("Jellyfin Artwork", fmt.Sprintf("Could not verify uploaded image URL: %v", err))
+		return false
+	}
+	defer resp.Body.Close()
+	return isImageResponse(resp) && !strings.Contains(strings.ToLower(resp.Header.Get("Content-Disposition")), "attachment")
+}
+
+func proxiedJellyfinArtwork(imageURL string) string {
+	return fmt.Sprintf("https://wsrv.nl/?url=%s&w=512&h=512&fit=cover", url.QueryEscape(imageURL))
+}
+
+func makeJellyfinArtworkDisplayable(imageURL string) string {
+	req, err := http.NewRequest(http.MethodHead, imageURL, nil)
+	if err != nil {
+		return imageURL
+	}
+	req.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return imageURL
+	}
+	defer resp.Body.Close()
+
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Disposition")), "attachment") {
+		proxiedURL := proxiedJellyfinArtwork(imageURL)
+		proxyReq, err := http.NewRequest(http.MethodHead, proxiedURL, nil)
+		if err != nil {
+			return imageURL
+		}
+		proxyReq.Header.Set("User-Agent", ClientName+"/"+ClientVersion)
+		proxyResp, err := httpClient.Do(proxyReq)
+		if err != nil {
+			logWarn("Jellyfin Artwork", fmt.Sprintf("Image proxy request failed; using the original image URL: %v", err))
+			return imageURL
+		}
+		defer proxyResp.Body.Close()
+		if isImageResponse(proxyResp) {
+			logInfo("Jellyfin Artwork", "Jellyfin serves this image as an attachment; using the image proxy for Discord display.")
+			return proxiedURL
+		}
+		logWarn("Jellyfin Artwork", fmt.Sprintf("Image proxy returned %s with content type %q; using the original image URL.", proxyResp.Status, proxyResp.Header.Get("Content-Type")))
+	}
+	return imageURL
 }
 
 func imageURLForLog(imageURL string) string {

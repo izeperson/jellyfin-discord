@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,13 +226,22 @@ func TestGetJellyfinArtworkDoesNotIncludeCredentials(t *testing.T) {
 		wantPrefix string
 	}{
 		{name: "public server", serverURL: "https://jellyfin.example.com/", wantPrefix: "https://jellyfin.example.com/Items/item-id/Images/Primary"},
-		{name: "local server proxy", serverURL: "http://192.168.1.20:8096", wantPrefix: "https://images.weserv.nl/?url="},
+		{name: "local server proxy", serverURL: "http://192.168.1.20:8096", wantPrefix: "https://wsrv.nl/?url="},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			got := getJellyfinArtwork(test.serverURL, "item-id")
 			if !strings.HasPrefix(got, test.wantPrefix) {
 				t.Fatalf("getJellyfinArtwork() = %q, want prefix %q", got, test.wantPrefix)
+			}
+			if test.name == "local server proxy" {
+				proxyURL, err := url.Parse(got)
+				if err != nil {
+					t.Fatalf("url.Parse(proxy URL) error = %v", err)
+				}
+				if sourceURL := proxyURL.Query().Get("url"); strings.Contains(sourceURL, "api_key") {
+					t.Fatalf("proxied image URL leaked credentials: %q", sourceURL)
+				}
 			}
 			if strings.Contains(got, "api_key") || strings.Contains(got, "secret-token") {
 				t.Fatalf("getJellyfinArtwork() leaked credentials: %q", got)

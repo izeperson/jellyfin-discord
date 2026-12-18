@@ -17,8 +17,8 @@ Use `config.json` to configure the program. Copy it to a local file before addin
 <ul>
   <li><b>poll_interval</b> (seconds): request interval for Jellyfin WebSocket session updates. REST session polling is retained as a one-minute reconciliation fallback.</li>
   <li><b>episode_thumbnails</b> (bool): fetch episode-specific stills from TMDB instead of the series poster</li>
-  <li><b>fallback_artwork</b> (bool): use Jellyfin's artwork endpoint if TMDB has no poster. The image URL is sent to Discord without exposing API keys, so Jellyfin must allow anonymous access to whatever image for it to display.</li>
-  <li><b>public_jellyfin_url</b> (string): public URL used when Discord needs to load Jellyfin artwork or links</li>
+  <li><b>fallback_artwork</b> (bool): prefer Jellyfin artwork or use it when external providers have no image. The bot fetches it with the Jellyfin token and uploads it to AISENSE for Discord to display, with Catbox Litterbox and Uguu as backups. Uploaded artwork is public; AISENSE files expire after 24 hours, Litterbox files after 72 hours, and Uguu files after three hours.</li>
+  <li><b>public_jellyfin_url</b> (string): public URL used for the View on Jellyfin button</li>
   <li><b>music_display</b> (string): choose <code>default</code> (track with artist), <code>artist_and_song</code> (artist and track together), or <code>song_only</code>. Defaults to <code>default</code>.</li>
 </ul>
 

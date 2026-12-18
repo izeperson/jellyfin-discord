@@ -142,6 +142,16 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 		logInfo("Jellyfin playback state", fmt.Sprintf("target_user=%q selected=%s paused=%t show_paused=%t sessions=%v", cfg.TargetUser, currentID, isPaused, cfg.ShowPaused, sessionStates))
 	}
 	now := time.Now()
+	refreshArtwork := false
+	if targetItem != nil && currentID != "" {
+		artworkID := currentID
+		if isAudio {
+			artworkID = getMusicArtworkItemID(*targetItem, currentID)
+		} else {
+			artworkID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
+		}
+		refreshArtwork = jellyfinArtworkNeedsRefresh(artworkID, *lastPoster)
+	}
 	elapsedTicks := float64(now.Sub(*lastUpdateTime).Seconds()) * TicksPerSecond
 	expectedPosTicks := *lastPosTicks
 	if !*lastPlayState && *lastItemID != "" {
@@ -173,8 +183,8 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 					return true
 				}
 			}
-		} else if currentID != *lastItemID || isPaused != *lastPlayState || skipped || isBuffering != *lastBuffering {
-			if currentID != *lastItemID || *lastPoster == "" {
+		} else if currentID != *lastItemID || isPaused != *lastPlayState || skipped || isBuffering != *lastBuffering || refreshArtwork {
+			if currentID != *lastItemID || *lastPoster == "" || refreshArtwork {
 				var poster string
 				var tmdbID int
 				var ratings string
@@ -185,20 +195,16 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 				defer cancel()
 
 				if cfg.FallbackArtwork {
-					artworkBaseURL := cfg.JellyfinURL
-					if cfg.PublicJellyfinURL != "" {
-						artworkBaseURL = cfg.PublicJellyfinURL
-					}
 					artworkID := currentID
 					if isAudio {
 						artworkID = getMusicArtworkItemID(*targetItem, currentID)
 					} else {
 						artworkID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
 					}
-					jellyfinURL := getJellyfinArtwork(artworkBaseURL, artworkID)
-					if isValidImageURL(jellyfinURL) {
+					jellyfinURL := getJellyfinArtworkForDiscord(cfg, artworkID)
+					if jellyfinURL != "" {
 						poster = jellyfinURL
-						logInfo("Search", fmt.Sprintf("Using Jellyfin artwork: %s", imageURLForLog(poster)))
+						logInfo("Search", fmt.Sprintf("Using uploaded Jellyfin artwork: %s", imageURLForLog(poster)))
 					}
 				}
 
@@ -373,29 +379,19 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 					}
 
 					jellyfinArtworkCache.RLock()
-					if cached, ok := jellyfinArtworkCache.m[imageID]; ok && time.Since(cached.Timestamp) < CacheTTL {
+					if cached, ok := jellyfinArtworkCache.m[imageID]; ok && time.Since(cached.Timestamp) < artworkURLCacheTTL(cached.Value) {
 						poster = cached.Value
 						jellyfinArtworkCache.RUnlock()
 					} else {
 						jellyfinArtworkCache.RUnlock()
 						logInfo("Search", "External providers failed, falling back to Jellyfin artwork.")
-						artworkBaseURL := cfg.JellyfinURL
-						if cfg.PublicJellyfinURL != "" {
-							artworkBaseURL = cfg.PublicJellyfinURL
-						}
-						jellyfinFallbackURL := getJellyfinArtwork(artworkBaseURL, imageID)
-						if isValidImageURL(jellyfinFallbackURL) {
+						jellyfinFallbackURL := getJellyfinArtworkForDiscord(cfg, imageID)
+						if jellyfinFallbackURL != "" {
 							poster = jellyfinFallbackURL
-							logInfo("Search", fmt.Sprintf("Jellyfin artwork fallback successful: %s", imageURLForLog(poster)))
+							logInfo("Search", fmt.Sprintf("Jellyfin artwork upload successful: %s", imageURLForLog(poster)))
 						} else {
-							logWarn("Search", fmt.Sprintf("Jellyfin artwork fallback URL (%s) is not valid or accessible.", imageURLForLog(jellyfinFallbackURL)))
+							logWarn("Search", fmt.Sprintf("Jellyfin artwork upload failed for item %s.", imageID))
 						}
-						jellyfinArtworkCache.Lock()
-						jellyfinArtworkCache.m[imageID] = struct {
-							Value     string
-							Timestamp time.Time
-						}{Value: poster, Timestamp: time.Now()}
-						jellyfinArtworkCache.Unlock()
 					}
 				}
 
@@ -604,7 +600,7 @@ func startCacheCleanup() {
 
 			jellyfinArtworkCache.Lock()
 			for k, v := range jellyfinArtworkCache.m {
-				if time.Since(v.Timestamp) > CacheTTL {
+				if time.Since(v.Timestamp) > artworkURLCacheTTL(v.Value) {
 					delete(jellyfinArtworkCache.m, k)
 				}
 			}
