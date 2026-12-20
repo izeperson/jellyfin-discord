@@ -28,7 +28,38 @@ const (
 	DeviceName               = "Go-Backend"
 	CacheTTL                 = 24 * time.Hour
 	SessionsFallbackInterval = time.Minute
+	pendingArtworkPoster     = "\x00jellyfin-artwork-pending"
+	failedArtworkPoster      = "\x00jellyfin-artwork-failed"
 )
+
+type jellyfinArtworkResult struct {
+	ArtworkID  string
+	URL        string
+	Generation uint64
+	Duration   time.Duration
+}
+
+func artworkJobKey(generation uint64, artworkID string) string {
+	return fmt.Sprintf("%d:%s", generation, artworkID)
+}
+
+func queueJellyfinArtwork(cfg Config, artworkID string, generation uint64, results chan<- jellyfinArtworkResult, pending map[string]bool) {
+	jobKey := artworkJobKey(generation, artworkID)
+	if artworkID == "" || pending[jobKey] {
+		return
+	}
+	pending[jobKey] = true
+	go func() {
+		started := time.Now()
+		artworkURL := getJellyfinArtworkForDiscord(cfg, artworkID)
+		results <- jellyfinArtworkResult{
+			ArtworkID:  artworkID,
+			URL:        artworkURL,
+			Generation: generation,
+			Duration:   time.Since(started),
+		}
+	}()
+}
 
 var httpClient = &http.Client{
 	Timeout: 3 * time.Second,
@@ -95,7 +126,10 @@ var jellyfinArtworkCache = struct {
 	Timestamp time.Time
 })}
 
-func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, lastItemID *string, lastPlayState *bool, lastPosTicks *float64, lastUpdateTime *time.Time, lastPoster *string, lastRatings *string, lastTMDBID *int, lastAniListURL *string, lastBuffering *bool) bool {
+func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, snapshotReceivedAt time.Time, snapshotSource string, lastItemID *string, lastPlayState *bool, lastPosTicks *float64, lastUpdateTime *time.Time, lastPoster *string, lastRatings *string, lastTMDBID *int, lastAniListURL *string, lastBuffering *bool, lastArtworkID *string, currentActivity *Activity, artworkResults chan<- jellyfinArtworkResult, pendingArtwork map[string]bool, artworkGeneration uint64) bool {
+	updateStarted := time.Now()
+	var metadataDuration time.Duration
+	var artworkSearchDuration time.Duration
 	var lineOne, lineTwo, searchTitle, currentID, prodYear string
 	var posTicks, runTimeTicks float64
 	isPaused := false
@@ -119,7 +153,9 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 
 	if targetItem != nil && currentID != *lastItemID {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		metadataStarted := time.Now()
 		fullItem, err := getJellyfinItem(ctx, cfg.JellyfinURL, cfg.JellyfinToken, targetItem.UserId, currentID)
+		metadataDuration = time.Since(metadataStarted)
 		cancel()
 		if err != nil {
 			logWarn("Jellyfin item metadata request failed", err.Error())
@@ -130,13 +166,22 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 			logInfo("Jellyfin item", fmt.Sprintf("Type=%s, Artists=%v, AlbumArtist=%s, ProviderIds=%v", fullItem.Type, fullItem.Artists, fullItem.AlbumArtist, fullItem.ProviderIds))
 		}
 	}
+	*lastArtworkID = ""
+	if targetItem != nil && currentID != "" {
+		*lastArtworkID = currentID
+		if isAudio {
+			*lastArtworkID = getMusicArtworkItemID(*targetItem, currentID)
+		} else {
+			*lastArtworkID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
+		}
+	}
 
 	isBuffering := isBufferingState(isPaused, posTicks, currentID, *lastItemID)
 	if currentID != "" && (currentID != *lastItemID || isPaused != *lastPlayState) {
 		var sessionStates []string
 		for _, session := range sessions {
 			if session.NowPlayingItem.Id != "" {
-				sessionStates = append(sessionStates, fmt.Sprintf("user=%q type=%s item=%q id=%s paused=%t", session.UserName, session.NowPlayingItem.Type, session.NowPlayingItem.Name, session.NowPlayingItem.Id, session.PlayState.IsPaused))
+				sessionStates = append(sessionStates, fmt.Sprintf("user=%q device=%q session=%s type=%s item=%q id=%s paused=%t position=%d last_activity=%s", session.UserName, session.DeviceName, session.Id, session.NowPlayingItem.Type, session.NowPlayingItem.Name, session.NowPlayingItem.Id, session.PlayState.IsPaused, int64(session.PlayState.PositionTicks), session.LastActivityDate.Format(time.RFC3339)))
 			}
 		}
 		logInfo("Jellyfin playback state", fmt.Sprintf("target_user=%q selected=%s paused=%t show_paused=%t sessions=%v", cfg.TargetUser, currentID, isPaused, cfg.ShowPaused, sessionStates))
@@ -172,6 +217,9 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 				if err := drpc.ClearActivity(); err == nil {
 					*lastItemID = currentID
 					*lastPosTicks = 0
+					*lastPoster = ""
+					*lastArtworkID = ""
+					*currentActivity = Activity{}
 					*lastBuffering = isBuffering
 					*lastUpdateTime = now
 					*lastAniListURL = ""
@@ -185,6 +233,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 			}
 		} else if currentID != *lastItemID || isPaused != *lastPlayState || skipped || isBuffering != *lastBuffering || refreshArtwork {
 			if currentID != *lastItemID || *lastPoster == "" || refreshArtwork {
+				artworkSearchStarted := time.Now()
 				var poster string
 				var tmdbID int
 				var ratings string
@@ -195,16 +244,13 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 				defer cancel()
 
 				if cfg.FallbackArtwork {
-					artworkID := currentID
-					if isAudio {
-						artworkID = getMusicArtworkItemID(*targetItem, currentID)
-					} else {
-						artworkID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
-					}
-					jellyfinURL := getJellyfinArtworkForDiscord(cfg, artworkID)
+					artworkID := *lastArtworkID
+					jellyfinURL := cachedJellyfinArtwork(artworkID)
 					if jellyfinURL != "" {
 						poster = jellyfinURL
 						logInfo("Search", fmt.Sprintf("Using uploaded Jellyfin artwork: %s", imageURLForLog(poster)))
+					} else {
+						queueJellyfinArtwork(cfg, artworkID, artworkGeneration, artworkResults, pendingArtwork)
 					}
 				}
 
@@ -371,27 +417,13 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 
 				if poster == "" {
 					logInfo("Image Fetch", "External image providers failed, falling back to Jellyfin artwork.")
-					imageID := currentID
-					if isAudio {
-						imageID = getMusicArtworkItemID(*targetItem, currentID)
-					} else {
-						imageID = getJellyfinArtworkItemID(*targetItem, currentID, cfg.EpisodeThumbnails)
-					}
+					imageID := *lastArtworkID
 
-					jellyfinArtworkCache.RLock()
-					if cached, ok := jellyfinArtworkCache.m[imageID]; ok && time.Since(cached.Timestamp) < artworkURLCacheTTL(cached.Value) {
-						poster = cached.Value
-						jellyfinArtworkCache.RUnlock()
+					if cached := cachedJellyfinArtwork(imageID); cached != "" {
+						poster = cached
 					} else {
-						jellyfinArtworkCache.RUnlock()
 						logInfo("Search", "External providers failed, falling back to Jellyfin artwork.")
-						jellyfinFallbackURL := getJellyfinArtworkForDiscord(cfg, imageID)
-						if jellyfinFallbackURL != "" {
-							poster = jellyfinFallbackURL
-							logInfo("Search", fmt.Sprintf("Jellyfin artwork upload successful: %s", imageURLForLog(poster)))
-						} else {
-							logWarn("Search", fmt.Sprintf("Jellyfin artwork upload failed for item %s.", imageID))
-						}
+						queueJellyfinArtwork(cfg, imageID, artworkGeneration, artworkResults, pendingArtwork)
 					}
 				}
 
@@ -411,16 +443,24 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 					}
 				}
 
+				if poster == "" && *lastArtworkID != "" && pendingArtwork[artworkJobKey(artworkGeneration, *lastArtworkID)] {
+					poster = pendingArtworkPoster
+				}
 				*lastPoster = poster
 				*lastRatings = ratings
 				*lastTMDBID = tmdbID
 				*lastAniListURL = aniListURL
+				artworkSearchDuration = time.Since(artworkSearchStarted)
 			}
 
+			largeImage := *lastPoster
+			if largeImage == pendingArtworkPoster || largeImage == failedArtworkPoster {
+				largeImage = ""
+			}
 			activity := Activity{
 				Name: lineOne,
 				Assets: Assets{
-					LargeImage: *lastPoster,
+					LargeImage: largeImage,
 					LargeText:  lineOne,
 				},
 				Type: 3,
@@ -499,9 +539,18 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 				logInfo("Activity", fmt.Sprintf("Sending: %s - %s", lineOne, lineTwo))
 			}
 
+			rpcStarted := time.Now()
 			if err := drpc.SetActivity(&activity); err == nil {
+				rpcDuration := time.Since(rpcStarted)
 				logInfo("Discord RPC", "Activity accepted")
+				snapshotAge := time.Duration(0)
+				if !snapshotReceivedAt.IsZero() {
+					snapshotAge = time.Since(snapshotReceivedAt)
+				}
+				previousActivityGap := time.Since(*lastUpdateTime)
+				logInfo("Performance", fmt.Sprintf("item=%s source=%s snapshot_to_rpc_ack=%s metadata=%s artwork_search=%s rpc=%s total=%s since_previous_activity=%s", currentID, snapshotSource, snapshotAge.Truncate(time.Millisecond), metadataDuration.Truncate(time.Millisecond), artworkSearchDuration.Truncate(time.Millisecond), rpcDuration.Truncate(time.Millisecond), time.Since(updateStarted).Truncate(time.Millisecond), previousActivityGap.Truncate(time.Millisecond)))
 				*lastItemID, *lastPlayState, *lastPosTicks, *lastUpdateTime, *lastBuffering = currentID, isPaused, posTicks, now, isBuffering
+				*currentActivity = activity
 			} else {
 				logWarn("Failed to update Discord activity:", err.Error())
 				drpc.Close()
@@ -515,6 +564,8 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 			*lastPosTicks = 0
 			*lastUpdateTime = now
 			*lastPoster = ""
+			*lastArtworkID = ""
+			*currentActivity = Activity{}
 			*lastRatings = ""
 			*lastTMDBID = 0
 			*lastAniListURL = ""
@@ -528,6 +579,8 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, la
 		*lastPosTicks = 0
 		*lastUpdateTime = now
 		*lastPoster = ""
+		*lastArtworkID = ""
+		*currentActivity = Activity{}
 		*lastRatings = ""
 		*lastTMDBID = 0
 		*lastAniListURL = ""
@@ -689,8 +742,13 @@ func main() {
 	var lastRatings string
 	var lastTMDBID int
 	var lastAniListURL string
+	var lastArtworkID string
+	var currentActivity Activity
+	var artworkGeneration uint64
+	pendingArtwork := make(map[string]bool)
+	artworkResults := make(chan jellyfinArtworkResult, 8)
 	lastUpdateTime := time.Now()
-	sessionUpdates := make(chan []JellyfinSession, 1)
+	sessionUpdates := make(chan jellyfinSessionSnapshot, 1)
 	streamCtx, stopSessionStream := context.WithCancel(context.Background())
 	startJellyfinSessionStream(streamCtx, cfg, sessionUpdates)
 	defer stopSessionStream()
@@ -701,7 +759,8 @@ func main() {
 
 	missingSessionSnapshots := 0
 
-	refreshActivity := func(sessions []JellyfinSession) {
+	refreshActivity := func(snapshot jellyfinSessionSnapshot) {
+		sessions := snapshot.Sessions
 		if drpc == nil || drpc.closed.Load() {
 			drpc, err = connectDiscord(cfg.DiscordAppID)
 			if err != nil {
@@ -722,7 +781,7 @@ func main() {
 			return
 		}
 
-		if updateActivity(drpc, cfg, sessions, &lastItemID, &lastPlayState, &lastPosTicks, &lastUpdateTime, &lastPoster, &lastRatings, &lastTMDBID, &lastAniListURL, &lastBuffering) {
+		if updateActivity(drpc, cfg, sessions, snapshot.ReceivedAt, snapshot.Source, &lastItemID, &lastPlayState, &lastPosTicks, &lastUpdateTime, &lastPoster, &lastRatings, &lastTMDBID, &lastAniListURL, &lastBuffering, &lastArtworkID, &currentActivity, artworkResults, pendingArtwork, artworkGeneration) {
 			drpc = nil
 		}
 	}
@@ -733,7 +792,7 @@ func main() {
 			logWarn("Jellyfin sessions request failed", err.Error())
 			return
 		}
-		refreshActivity(sessions)
+		refreshActivity(jellyfinSessionSnapshot{Sessions: sessions, ReceivedAt: time.Now(), Source: "rest"})
 	}
 
 	fetchSessions()
@@ -770,11 +829,34 @@ func main() {
 			lastRatings = ""
 			lastTMDBID = 0
 			lastAniListURL = ""
+			lastArtworkID = ""
+			currentActivity = Activity{}
+			artworkGeneration++
 			logInfo("Config applied", "")
 			fallbackTicker.Reset(SessionsFallbackInterval)
 			fetchSessions()
-		case sessions := <-sessionUpdates:
-			refreshActivity(sessions)
+		case snapshot := <-sessionUpdates:
+			refreshActivity(snapshot)
+		case result := <-artworkResults:
+			delete(pendingArtwork, artworkJobKey(result.Generation, result.ArtworkID))
+			logInfo("Performance", fmt.Sprintf("artwork_job item=%s duration=%s success=%t", result.ArtworkID, result.Duration.Truncate(time.Millisecond), result.URL != ""))
+			if result.Generation != artworkGeneration || result.ArtworkID != lastArtworkID || currentActivity.Name == "" || drpc == nil || result.URL == "" {
+				if result.Generation == artworkGeneration && result.ArtworkID == lastArtworkID && lastPoster == pendingArtworkPoster {
+					lastPoster = failedArtworkPoster
+				}
+				continue
+			}
+			lastPoster = result.URL
+			currentActivity.Assets.LargeImage = result.URL
+			logInfo("Jellyfin Artwork", fmt.Sprintf("Applying uploaded artwork for current item %s", result.ArtworkID))
+			rpcStarted := time.Now()
+			if err := drpc.SetActivity(&currentActivity); err != nil {
+				logWarn("Failed to update Discord artwork:", err.Error())
+				drpc.Close()
+				drpc = nil
+			} else {
+				logInfo("Performance", fmt.Sprintf("artwork_rpc item=%s duration=%s", result.ArtworkID, time.Since(rpcStarted).Truncate(time.Millisecond)))
+			}
 		case <-fallbackTicker.C:
 			fetchSessions()
 		case <-rpcHealthTicker.C:

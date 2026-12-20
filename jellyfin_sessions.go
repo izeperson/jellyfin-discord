@@ -23,6 +23,12 @@ type jellyfinWebSocketMessage struct {
 	Data        json.RawMessage `json:"Data"`
 }
 
+type jellyfinSessionSnapshot struct {
+	Sessions   []JellyfinSession
+	ReceivedAt time.Time
+	Source     string
+}
+
 func getJellyfinSessions(cfg Config) ([]JellyfinSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -98,7 +104,7 @@ func parseJellyfinSessionsMessage(payload []byte) (string, []JellyfinSession, er
 	return message.MessageType, sessions, nil
 }
 
-func startJellyfinSessionStream(ctx context.Context, cfg Config, updates chan []JellyfinSession) {
+func startJellyfinSessionStream(ctx context.Context, cfg Config, updates chan jellyfinSessionSnapshot) {
 	go func() {
 		webSocketURL, err := jellyfinWebSocketURL(cfg.JellyfinURL)
 		if err != nil {
@@ -153,7 +159,7 @@ func mustJSON(value string) json.RawMessage {
 	return encoded
 }
 
-func readJellyfinSessionStream(ctx context.Context, conn *websocket.Conn, updates chan []JellyfinSession) {
+func readJellyfinSessionStream(ctx context.Context, conn *websocket.Conn, updates chan jellyfinSessionSnapshot) {
 	var writeMu sync.Mutex
 	readDone := make(chan struct{})
 	defer close(readDone)
@@ -211,15 +217,16 @@ func readJellyfinSessionStream(ctx context.Context, conn *websocket.Conn, update
 			}
 		}
 		if typeName == "Sessions" {
+			snapshot := jellyfinSessionSnapshot{Sessions: sessions, ReceivedAt: time.Now(), Source: "websocket"}
 			select {
-			case updates <- sessions:
+			case updates <- snapshot:
 			default:
 				select {
 				case <-updates:
 				default:
 				}
 				select {
-				case updates <- sessions:
+				case updates <- snapshot:
 				default:
 				}
 			}

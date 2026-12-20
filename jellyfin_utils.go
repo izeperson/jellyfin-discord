@@ -28,6 +28,16 @@ const (
 
 var artworkUploadClient = &http.Client{Timeout: 20 * time.Second}
 
+func cachedJellyfinArtwork(itemID string) string {
+	jellyfinArtworkCache.RLock()
+	cached, ok := jellyfinArtworkCache.m[itemID]
+	jellyfinArtworkCache.RUnlock()
+	if !ok || cached.Value == "" || time.Since(cached.Timestamp) >= artworkURLCacheTTL(cached.Value) {
+		return ""
+	}
+	return cached.Value
+}
+
 func getJellyfinItem(ctx context.Context, jellyfinURL, token, userID, itemID string) (JellyfinItem, error) {
 	var item JellyfinItem
 	requestURL := fmt.Sprintf("%s/Items/%s?userId=%s", strings.TrimRight(jellyfinURL, "/"), url.PathEscape(itemID), url.QueryEscape(userID))
@@ -77,12 +87,9 @@ func getJellyfinArtwork(jellyfinURL, itemID string) string {
 }
 
 func getJellyfinArtworkForDiscord(cfg Config, itemID string) string {
-	jellyfinArtworkCache.RLock()
-	if cached, ok := jellyfinArtworkCache.m[itemID]; ok && cached.Value != "" && time.Since(cached.Timestamp) < artworkURLCacheTTL(cached.Value) {
-		jellyfinArtworkCache.RUnlock()
-		return cached.Value
+	if cached := cachedJellyfinArtwork(itemID); cached != "" {
+		return cached
 	}
-	jellyfinArtworkCache.RUnlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), artworkUploadClient.Timeout)
 	defer cancel()
@@ -512,9 +519,15 @@ func getMusicArtist(item JellyfinSession) string {
 	return item.NowPlayingItem.AlbumArtist
 }
 
-func validDiscordAssetText(text string) bool {
+func discordAssetText(text string) string {
 	length := utf8.RuneCountInString(text)
-	return length >= 2 && length <= 128
+	if length == 1 {
+		return text + "\u200b"
+	}
+	if length >= 2 && length <= 128 {
+		return text
+	}
+	return ""
 }
 
 func applyMusicActivityText(activity *Activity, item JellyfinSession, display string) {
@@ -524,26 +537,20 @@ func applyMusicActivityText(activity *Activity, item JellyfinSession, display st
 	switch display {
 	case "artist_and_song":
 		activity.Details = track
-		if validDiscordAssetText(track) {
-			activity.Assets.LargeText = track
-		}
+		activity.Assets.LargeText = discordAssetText(track)
 		if artist != "" {
 			activity.State = fmt.Sprintf("%s - %s", artist, track)
 		}
 	case "song_only":
 		activity.Details = track
-		if validDiscordAssetText(track) {
-			activity.Assets.LargeText = track
-		}
+		activity.Assets.LargeText = discordAssetText(track)
 	default:
 		activity.Details = track
 		if artist != "" {
 			activity.Name = artist
 		}
 		activity.State = artist
-		if validDiscordAssetText(item.NowPlayingItem.Album) {
-			activity.Assets.LargeText = item.NowPlayingItem.Album
-		}
+		activity.Assets.LargeText = discordAssetText(item.NowPlayingItem.Album)
 	}
 }
 

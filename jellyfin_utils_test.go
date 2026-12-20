@@ -153,7 +153,8 @@ func TestApplyMusicActivityText(t *testing.T) {
 		wantImageText string
 	}{
 		{name: "default mode", display: DefaultMusicDisplay, album: "Example Album", wantName: "Example Artist", wantDetails: "Example Track", wantState: "Example Artist", wantImageText: "Example Album"},
-		{name: "single-character album omits hover text", display: DefaultMusicDisplay, album: "U", wantName: "Example Artist", wantDetails: "Example Track", wantState: "Example Artist"},
+		{name: "single-character album preserves hover text", display: DefaultMusicDisplay, album: "U", wantName: "Example Artist", wantDetails: "Example Track", wantState: "Example Artist", wantImageText: "U\u200b"},
+		{name: "symbol album preserves hover text", display: DefaultMusicDisplay, album: "♡", wantName: "Example Artist", wantDetails: "Example Track", wantState: "Example Artist", wantImageText: "♡\u200b"},
 		{name: "artist and song", display: "artist_and_song", album: "Example Album", wantName: "Example Track", wantDetails: "Example Track", wantState: "Example Artist - Example Track", wantImageText: "Example Track"},
 		{name: "song only", display: "song_only", album: "Example Album", wantName: "Example Track", wantDetails: "Example Track", wantImageText: "Example Track"},
 	}

@@ -1,9 +1,14 @@
 package main
 
+import "time"
+
 type JellyfinSession struct {
-	UserName  string `json:"UserName"`
-	UserId    string `json:"UserId"`
-	PlayState struct {
+	Id               string    `json:"Id"`
+	UserName         string    `json:"UserName"`
+	UserId           string    `json:"UserId"`
+	DeviceName       string    `json:"DeviceName"`
+	LastActivityDate time.Time `json:"LastActivityDate"`
+	PlayState        struct {
 		IsPaused      bool    `json:"IsPaused"`
 		PositionTicks float64 `json:"PositionTicks"`
 	} `json:"PlayState"`
