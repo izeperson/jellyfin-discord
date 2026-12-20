@@ -64,7 +64,7 @@ func getTMDBPosterByID(ctx context.Context, apiKey string, tmdbID string, itemTy
 		if ctx.Err() != nil {
 			return ""
 		}
-		logInfo("TMDB", fmt.Sprintf("ID lookup successful in %v for %s: %s", duration, tmdbID, posterURL))
+		logInfoAt(4, "TMDB", fmt.Sprintf("ID lookup successful in %v for %s: %s", duration, tmdbID, posterURL))
 
 		tmdbSearchCache.Lock()
 		tmdbSearchCache.m[cacheKey] = struct {
@@ -155,7 +155,7 @@ func searchTMDB(ctx context.Context, apiKey string, query string, year string, i
 
 	if !found {
 		if year != "" && year != "0" {
-			logInfo("TMDB", "Search with year failed, trying without year...")
+			logInfoAt(4, "TMDB", "Search with year failed, trying without year...")
 		}
 		found = performSearch(query, "")
 	}
@@ -168,7 +168,7 @@ func searchTMDB(ctx context.Context, apiKey string, query string, year string, i
 		if ctx.Err() != nil {
 			return "", 0
 		}
-		logInfo("TMDB", fmt.Sprintf("Search successful in %v: %s", duration, posterURL))
+		logInfoAt(4, "TMDB", fmt.Sprintf("Search successful in %v: %s", duration, posterURL))
 
 		tmdbSearchCache.Lock()
 		tmdbSearchCache.m[cacheKey] = struct {
@@ -183,7 +183,7 @@ func searchTMDB(ctx context.Context, apiKey string, query string, year string, i
 	if ctx.Err() != nil {
 		return "", 0
 	}
-	logInfo("TMDB", fmt.Sprintf("No poster found in %v for: %s", duration, query))
+	logInfoAt(4, "TMDB", fmt.Sprintf("No poster found in %v for: %s", duration, query))
 	return
 }
 
@@ -238,7 +238,7 @@ func getTMDBEpisodeStill(ctx context.Context, apiKey string, tmdbID int, seasonN
 		if ctx.Err() != nil {
 			return ""
 		}
-		logInfo("TMDB", fmt.Sprintf("Episode still found in %v for %s: %s", duration, cacheKey, posterURL))
+		logInfoAt(4, "TMDB", fmt.Sprintf("Episode still found in %v for %s: %s", duration, cacheKey, posterURL))
 		tmdbEpisodeStillCache.Lock()
 		tmdbEpisodeStillCache.m[cacheKey] = struct {
 			Value     string
@@ -250,6 +250,6 @@ func getTMDBEpisodeStill(ctx context.Context, apiKey string, tmdbID int, seasonN
 	if ctx.Err() != nil {
 		return ""
 	}
-	logInfo("TMDB", fmt.Sprintf("No episode still found in %v for: %s", duration, cacheKey))
+	logInfoAt(4, "TMDB", fmt.Sprintf("No episode still found in %v for: %s", duration, cacheKey))
 	return ""
 }

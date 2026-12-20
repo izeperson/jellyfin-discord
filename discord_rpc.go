@@ -218,7 +218,7 @@ func (d *DiscordRPC) Connect() error {
 					continue
 				}
 				go d.readEvents()
-				logInfo("Connected to Discord via", path)
+				logInfoAt(1, "Connected to Discord via", path)
 				return nil
 			}
 		}

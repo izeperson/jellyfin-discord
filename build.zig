@@ -1,3 +1,4 @@
+/// this is kinda useless with the addition of auto-update to the program, but feel free to still use this if you want i guess.
 const std = @import("std");
 
 pub fn build(b: *std.Build) !void {

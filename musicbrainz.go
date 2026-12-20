@@ -100,7 +100,7 @@ func searchMusicBrainz(ctx context.Context, query string, expectedArtist string)
 		if ctx.Err() != nil {
 			return ""
 		}
-		logInfo("MusicBrainz", fmt.Sprintf("Found artwork in %v: %s", duration, mbid))
+		logInfoAt(4, "MusicBrainz", fmt.Sprintf("Found artwork in %v: %s", duration, mbid))
 
 		musicbrainzSearchCache.Lock()
 		musicbrainzSearchCache.m[cacheKey] = struct {
@@ -114,7 +114,7 @@ func searchMusicBrainz(ctx context.Context, query string, expectedArtist string)
 	if ctx.Err() != nil {
 		return ""
 	}
-	logInfo("MusicBrainz", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
+	logInfoAt(4, "MusicBrainz", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
 	musicbrainzSearchCache.Lock()
 	musicbrainzSearchCache.m[cacheKey] = struct {
 		Value     string

@@ -83,7 +83,7 @@ func searchiTunes(ctx context.Context, query string, expectedArtist string) stri
 		if ctx.Err() != nil {
 			return ""
 		}
-		logInfo("iTunes", fmt.Sprintf("Found artwork in %v: %s", duration, posterURL))
+		logInfoAt(4, "iTunes", fmt.Sprintf("Found artwork in %v: %s", duration, posterURL))
 
 		itunesSearchCache.Lock()
 		itunesSearchCache.m[cacheKey] = struct {
@@ -96,7 +96,7 @@ func searchiTunes(ctx context.Context, query string, expectedArtist string) stri
 	if ctx.Err() != nil {
 		return ""
 	}
-	logInfo("iTunes", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
+	logInfoAt(4, "iTunes", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
 	itunesSearchCache.Lock()
 	itunesSearchCache.m[cacheKey] = struct {
 		Value     string

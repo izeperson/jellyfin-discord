@@ -75,7 +75,7 @@ func searchLastFM(ctx context.Context, apiKey string, artist string, track strin
 
 		duration := time.Since(start).Truncate(time.Millisecond)
 		if posterURL != "" {
-			logInfo("Last.fm", fmt.Sprintf("Found artwork via scraping in %v: %s", duration, posterURL))
+			logInfoAt(4, "Last.fm", fmt.Sprintf("Found artwork via scraping in %v: %s", duration, posterURL))
 		} else {
 			logWarn("Last.fm", fmt.Sprintf("Scraping failed to find artwork in %v", duration))
 		}
@@ -148,7 +148,7 @@ func searchLastFM(ctx context.Context, apiKey string, artist string, track strin
 	lastfmSearchCache.Unlock()
 
 	if posterURL != "" {
-		logInfo("Last.fm", fmt.Sprintf("Found artwork in %v: %s", duration, posterURL))
+		logInfoAt(4, "Last.fm", fmt.Sprintf("Found artwork in %v: %s", duration, posterURL))
 	}
 	return posterURL
 }
