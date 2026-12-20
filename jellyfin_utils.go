@@ -79,10 +79,10 @@ func getJellyfinArtwork(jellyfinURL, itemID string) string {
 	if strings.Contains(jellyfinURL, "10.") || strings.Contains(jellyfinURL, "192.168.") || strings.Contains(jellyfinURL, "127.0.0.1") || strings.Contains(jellyfinURL, "localhost") {
 		logWarn("Jellyfin Artwork", "Jellyfin is on a local IP. Images might not show in Discord without a public URL.")
 		proxiedURL := proxiedJellyfinArtwork(fullUrl)
-		logInfo("Jellyfin Artwork", fmt.Sprintf("Returning proxied Jellyfin artwork URL for item %s", itemID))
+		logInfoAt(5, "Jellyfin Artwork", fmt.Sprintf("Returning proxied Jellyfin artwork URL for item %s", itemID))
 		return proxiedURL
 	}
-	logInfo("Jellyfin Artwork", fmt.Sprintf("Returning direct Jellyfin artwork URL for item %s", itemID))
+	logInfoAt(5, "Jellyfin Artwork", fmt.Sprintf("Returning direct Jellyfin artwork URL for item %s", itemID))
 	return fullUrl
 }
 
@@ -416,7 +416,7 @@ func makeJellyfinArtworkDisplayable(imageURL string) string {
 		}
 		defer proxyResp.Body.Close()
 		if isImageResponse(proxyResp) {
-			logInfo("Jellyfin Artwork", "Jellyfin serves this image as an attachment; using the image proxy for Discord display.")
+			logInfoAt(5, "Jellyfin Artwork", "Jellyfin serves this image as an attachment; using the image proxy for Discord display.")
 			return proxiedURL
 		}
 		logWarn("Jellyfin Artwork", fmt.Sprintf("Image proxy returned %s with content type %q; using the original image URL.", proxyResp.Status, proxyResp.Header.Get("Content-Type")))

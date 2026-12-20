@@ -22,6 +22,8 @@ Use `config.json` to configure the program. Copy it to a local file before addin
   <li><b>music_display</b> (string): choose <code>default</code> (track with artist), <code>artist_and_song</code> (artist and track together), or <code>song_only</code>. Defaults to <code>default</code>.</li>
 </ul>
 
+<p>Set INFO log verbosity with <code>--info-level=1</code> through <code>--info-level=5</code> (default: <code>3</code>). Level 1 shows essential connection and activity updates; level 2 adds Jellyfin playback details; level 3 adds normal search and artwork logs; level 4 adds performance and provider timing details; level 5 adds cache and low-level artwork diagostics. Warnings and errors are always shown.</p>
+
 <h3>Build</h3>
 <pre><code>make test
 make build

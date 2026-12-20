@@ -126,7 +126,7 @@ func startJellyfinSessionStream(ctx context.Context, cfg Config, updates chan je
 				continue
 			}
 
-			logInfo("Jellyfin WebSocket connected", "")
+			logInfoAt(1, "Jellyfin WebSocket connected", "")
 			if err := conn.WriteJSON(jellyfinWebSocketMessage{MessageType: "SessionsStart", Data: mustJSON(fmt.Sprintf("0,%d", sessionStreamInterval(cfg)))}); err != nil {
 				conn.Close()
 				if !waitForSessionStreamRetry(ctx) {

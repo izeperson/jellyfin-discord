@@ -102,7 +102,7 @@ func searchAniList(ctx context.Context, query string) (posterURL string, score s
 		if ctx.Err() != nil {
 			return "", "", ""
 		}
-		logInfo("AniList", fmt.Sprintf("Found artwork in %v: %s (Score: %s)", duration, posterURL, score))
+		logInfoAt(4, "AniList", fmt.Sprintf("Found artwork in %v: %s (Score: %s)", duration, posterURL, score))
 		anilistSearchCache.Lock()
 		anilistSearchCache.m[query] = struct {
 			PosterURL string
@@ -116,7 +116,7 @@ func searchAniList(ctx context.Context, query string) (posterURL string, score s
 	if ctx.Err() != nil {
 		return "", "", ""
 	}
-	logInfo("AniList", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
+	logInfoAt(4, "AniList", fmt.Sprintf("No artwork found in %v for query: %s", duration, query))
 	anilistSearchCache.Lock()
 	anilistSearchCache.m[query] = struct {
 		PosterURL string

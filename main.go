@@ -163,7 +163,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 			targetItem.NowPlayingItem = fullItem
 			lineOne, lineTwo, searchTitle, prodYear, sNum, eNum = getMediaDetails(*targetItem, cfg.GenericItemText)
 			isAudio = isMusicItem(*targetItem)
-			logInfo("Jellyfin item", fmt.Sprintf("Type=%s, Artists=%v, AlbumArtist=%s, ProviderIds=%v", fullItem.Type, fullItem.Artists, fullItem.AlbumArtist, fullItem.ProviderIds))
+			logInfoAt(2, "Jellyfin item", fmt.Sprintf("Type=%s, Artists=%v, AlbumArtist=%s, ProviderIds=%v", fullItem.Type, fullItem.Artists, fullItem.AlbumArtist, fullItem.ProviderIds))
 		}
 	}
 	*lastArtworkID = ""
@@ -184,7 +184,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 				sessionStates = append(sessionStates, fmt.Sprintf("user=%q device=%q session=%s type=%s item=%q id=%s paused=%t position=%d last_activity=%s", session.UserName, session.DeviceName, session.Id, session.NowPlayingItem.Type, session.NowPlayingItem.Name, session.NowPlayingItem.Id, session.PlayState.IsPaused, int64(session.PlayState.PositionTicks), session.LastActivityDate.Format(time.RFC3339)))
 			}
 		}
-		logInfo("Jellyfin playback state", fmt.Sprintf("target_user=%q selected=%s paused=%t show_paused=%t sessions=%v", cfg.TargetUser, currentID, isPaused, cfg.ShowPaused, sessionStates))
+		logInfoAt(2, "Jellyfin playback state", fmt.Sprintf("target_user=%q selected=%s paused=%t show_paused=%t sessions=%v", cfg.TargetUser, currentID, isPaused, cfg.ShowPaused, sessionStates))
 	}
 	now := time.Now()
 	refreshArtwork := false
@@ -224,7 +224,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 					*lastUpdateTime = now
 					*lastAniListURL = ""
 					*lastPlayState = isPaused
-					logInfo("Playback paused (Status hidden):", lineOne)
+					logInfoAt(1, "Playback paused (Status hidden):", lineOne)
 				} else {
 					logWarn("Failed to clear Discord activity (paused/hidden):", err.Error())
 					drpc.Close()
@@ -512,7 +512,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 				}
 				activity.Assets.SmallImage = "https://images.weserv.nl/?url=" + url.QueryEscape(PauseIconURL) + "&w=64&h=64&inv"
 				activity.Assets.SmallText = statePrefix
-				logInfo("Activity", "Sending "+statePrefix+": "+lineOne)
+				logInfoAt(1, "Activity", "Sending "+statePrefix+": "+lineOne)
 			} else {
 				activity.Details = lineOne
 				if isAudio {
@@ -536,19 +536,19 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 						End:   endUnix,
 					}
 				}
-				logInfo("Activity", fmt.Sprintf("Sending: %s - %s", lineOne, lineTwo))
+				logInfoAt(1, "Activity", fmt.Sprintf("Sending: %s - %s", lineOne, lineTwo))
 			}
 
 			rpcStarted := time.Now()
 			if err := drpc.SetActivity(&activity); err == nil {
 				rpcDuration := time.Since(rpcStarted)
-				logInfo("Discord RPC", "Activity accepted")
+				logInfoAt(1, "Discord RPC", "Activity accepted")
 				snapshotAge := time.Duration(0)
 				if !snapshotReceivedAt.IsZero() {
 					snapshotAge = time.Since(snapshotReceivedAt)
 				}
 				previousActivityGap := time.Since(*lastUpdateTime)
-				logInfo("Performance", fmt.Sprintf("item=%s source=%s snapshot_to_rpc_ack=%s metadata=%s artwork_search=%s rpc=%s total=%s since_previous_activity=%s", currentID, snapshotSource, snapshotAge.Truncate(time.Millisecond), metadataDuration.Truncate(time.Millisecond), artworkSearchDuration.Truncate(time.Millisecond), rpcDuration.Truncate(time.Millisecond), time.Since(updateStarted).Truncate(time.Millisecond), previousActivityGap.Truncate(time.Millisecond)))
+				logInfoAt(4, "Performance", fmt.Sprintf("item=%s source=%s snapshot_to_rpc_ack=%s metadata=%s artwork_search=%s rpc=%s total=%s since_previous_activity=%s", currentID, snapshotSource, snapshotAge.Truncate(time.Millisecond), metadataDuration.Truncate(time.Millisecond), artworkSearchDuration.Truncate(time.Millisecond), rpcDuration.Truncate(time.Millisecond), time.Since(updateStarted).Truncate(time.Millisecond), previousActivityGap.Truncate(time.Millisecond)))
 				*lastItemID, *lastPlayState, *lastPosTicks, *lastUpdateTime, *lastBuffering = currentID, isPaused, posTicks, now, isBuffering
 				*currentActivity = activity
 			} else {
@@ -559,7 +559,7 @@ func updateActivity(drpc *DiscordRPC, cfg Config, sessions []JellyfinSession, sn
 		}
 	} else if currentID == "" && *lastItemID != "" {
 		if err := drpc.ClearActivity(); err == nil {
-			logInfo("Status", "Playback stopped")
+			logInfoAt(1, "Status", "Playback stopped")
 			*lastItemID = ""
 			*lastPosTicks = 0
 			*lastUpdateTime = now
@@ -659,7 +659,7 @@ func startCacheCleanup() {
 			}
 			jellyfinArtworkCache.Unlock()
 
-			logInfo("Cache", fmt.Sprintf("Periodic cleanup completed in %v", time.Since(start).Truncate(time.Microsecond)))
+			logInfoAt(5, "Cache", fmt.Sprintf("Periodic cleanup completed in %v", time.Since(start).Truncate(time.Microsecond)))
 		}
 	}()
 }
@@ -675,6 +675,7 @@ func main() {
 
 	configPath := flag.String("config", "config.json", "Path to the configuration file")
 	disableUpdate := flag.Bool("no-update", false, "Skip the automatic update check")
+	infoLevel := flag.Int("info-level", 3, "INFO verbosity from 1 (essential) to 5 (trace)")
 	if handled, err := handleUpdateArguments(os.Args); handled {
 		if err != nil {
 			logError("Update helper failed", err.Error())
@@ -687,6 +688,11 @@ func main() {
 		logInfo("Update", "Done updating to release "+release)
 	}
 	flag.Parse()
+	if *infoLevel < 1 || *infoLevel > 5 {
+		logError("Invalid info level", "--info-level must be between 1 and 5")
+		os.Exit(2)
+	}
+	setInfoLogLevel(*infoLevel)
 
 	if !*disableUpdate {
 		if updated, err := checkAndInstallUpdate(); err != nil {
@@ -722,7 +728,7 @@ func main() {
 				logWarn("Reload failed", err.Error())
 				continue
 			}
-			logInfo("Config reloaded", "")
+			logInfoAt(2, "Config reloaded", "")
 			reload <- newCfg
 		}
 	}()
@@ -731,7 +737,7 @@ func main() {
 	if err != nil {
 		logWarn("Discord not found on startup:", err.Error()+". Will retry in background.")
 	} else {
-		logInfo("Connected to Discord!", "")
+		logInfoAt(1, "Connected to Discord!", "")
 	}
 
 	var lastItemID string
@@ -766,7 +772,7 @@ func main() {
 			if err != nil {
 				return
 			}
-			logInfo("Late connection to Discord established", "")
+			logInfoAt(1, "Late connection to Discord established", "")
 			lastItemID = ""
 			lastPosTicks = 0
 		}
@@ -814,7 +820,7 @@ func main() {
 					logWarn("Discord reconnect failed:", err.Error())
 					drpc = nil
 				} else {
-					logInfo("Reconnected to Discord with new App ID", "")
+					logInfoAt(1, "Reconnected to Discord with new App ID", "")
 				}
 			}
 			cfg = newCfg
@@ -832,14 +838,14 @@ func main() {
 			lastArtworkID = ""
 			currentActivity = Activity{}
 			artworkGeneration++
-			logInfo("Config applied", "")
+			logInfoAt(2, "Config applied", "")
 			fallbackTicker.Reset(SessionsFallbackInterval)
 			fetchSessions()
 		case snapshot := <-sessionUpdates:
 			refreshActivity(snapshot)
 		case result := <-artworkResults:
 			delete(pendingArtwork, artworkJobKey(result.Generation, result.ArtworkID))
-			logInfo("Performance", fmt.Sprintf("artwork_job item=%s duration=%s success=%t", result.ArtworkID, result.Duration.Truncate(time.Millisecond), result.URL != ""))
+			logInfoAt(4, "Performance", fmt.Sprintf("artwork_job item=%s duration=%s success=%t", result.ArtworkID, result.Duration.Truncate(time.Millisecond), result.URL != ""))
 			if result.Generation != artworkGeneration || result.ArtworkID != lastArtworkID || currentActivity.Name == "" || drpc == nil || result.URL == "" {
 				if result.Generation == artworkGeneration && result.ArtworkID == lastArtworkID && lastPoster == pendingArtworkPoster {
 					lastPoster = failedArtworkPoster
@@ -848,14 +854,14 @@ func main() {
 			}
 			lastPoster = result.URL
 			currentActivity.Assets.LargeImage = result.URL
-			logInfo("Jellyfin Artwork", fmt.Sprintf("Applying uploaded artwork for current item %s", result.ArtworkID))
+			logInfoAt(3, "Jellyfin Artwork", fmt.Sprintf("Applying uploaded artwork for current item %s", result.ArtworkID))
 			rpcStarted := time.Now()
 			if err := drpc.SetActivity(&currentActivity); err != nil {
 				logWarn("Failed to update Discord artwork:", err.Error())
 				drpc.Close()
 				drpc = nil
 			} else {
-				logInfo("Performance", fmt.Sprintf("artwork_rpc item=%s duration=%s", result.ArtworkID, time.Since(rpcStarted).Truncate(time.Millisecond)))
+				logInfoAt(4, "Performance", fmt.Sprintf("artwork_rpc item=%s duration=%s", result.ArtworkID, time.Since(rpcStarted).Truncate(time.Millisecond)))
 			}
 		case <-fallbackTicker.C:
 			fetchSessions()
@@ -865,7 +871,7 @@ func main() {
 				if err != nil {
 					continue
 				}
-				logInfo("Reconnected to Discord RPC", "")
+				logInfoAt(1, "Reconnected to Discord RPC", "")
 				lastItemID = ""
 				lastPosTicks = 0
 				fetchSessions()

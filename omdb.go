@@ -63,7 +63,7 @@ func getRatings(apiKey string, query string, year string) string {
 	} else {
 		result = imdb + rt
 	}
-	logInfo("OMDb", fmt.Sprintf("Ratings fetched in %v: %s", duration, result))
+	logInfoAt(4, "OMDb", fmt.Sprintf("Ratings fetched in %v: %s", duration, result))
 
 	omdbRatingsCache.Lock()
 	omdbRatingsCache.m[cacheKey] = struct {
